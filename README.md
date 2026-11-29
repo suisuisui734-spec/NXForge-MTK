@@ -1,24 +1,23 @@
 # NXForge-MTK
 
-Android-focused MediaTek compatibility and performance project.
+Experimental MediaTek-oriented compatibility engineering project.
 
-## Upstream research reference
+## Implemented
 
-Peanuts Native upstream: https://github.com/igawa6/peanuts-native
+- Pure-Java GPU/vendor classifier for MediaTek/MTK and Mali strings.
+- Diagnostic report builder that records observed device/GPU strings and externally observed Vulkan version/extensions.
+- Unit tests for classification and report formatting.
 
-This repository is **not a source mirror** of Peanuts Native. It is a separate project intended for investigation of MediaTek compatibility. No upstream source files have been copied in this initial commit.
+## Important limitations
 
-## Current status
+This is **not a Peanuts Native source mirror, emulator fork, graphics driver, or renderer integration**. It does not create Vulkan capabilities, install drivers, or claim games are compatible. Classification is heuristic and is only a starting point for device-specific engineering.
 
-- Repository scaffold and upstream reference recorded.
-- No emulator/runtime code imported.
-- MediaTek compatibility is not implemented or verified.
-- Any future integration must respect upstream licensing, attribution, and technical compatibility requirements.
+## Run tests
 
-## Next engineering steps
+From `mtk-compat` with JDK 17 and Gradle installed:
 
-1. Inspect the upstream build and native backend requirements.
-2. Identify GPU/API assumptions and areas that are vendor-specific.
-3. Design a MediaTek compatibility layer without claiming unsupported Vulkan capabilities.
-4. Implement incremental, original changes and test on supported devices.
-5. Document build, testing, and known limitations.
+```sh
+gradle test
+```
+
+See [upstream assessment](docs/UPSTREAM_ASSESSMENT.md) and [compatibility module](mtk-compat/README.md).
