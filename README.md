@@ -1,23 +1,34 @@
 # NXForge-MTK
 
-Experimental MediaTek-oriented compatibility engineering project.
+Experimental MediaTek-oriented Android diagnostics and compatibility engineering project.
 
-## Implemented
+## Current implementation
 
-- Pure-Java GPU/vendor classifier for MediaTek/MTK and Mali strings.
-- Diagnostic report builder that records observed device/GPU strings and externally observed Vulkan version/extensions.
-- Unit tests for classification and report formatting.
+- Android application module (app) targeting Android API 24+.
+- ARM64 (arm64-v8a) native library built with the Android NDK and CMake.
+- JNI Vulkan probe that creates a Vulkan 1.0 instance and enumerates physical devices.
+- Reports Vulkan device name/type, vendor and device IDs, Vulkan API version, raw driver version, queue-family capabilities, selected extension availability, and device-local heap size.
+- Pure-Java GPU/vendor classifier and diagnostic module (mtk-compat).
+- GitHub Actions workflow for Java tests and ARM64 debug APK assembly.
+
+## Build locally
+
+Requirements: JDK 17, Android SDK platform 35, Android NDK 27.2.12479018, CMake 3.22.1, and Gradle 8.9.
+
+From the repository root, run:
+
+    gradle test assembleDebug --no-daemon
+
+The debug APK is generated under:
+
+    app/build/outputs/apk/debug/
+
+The APK is ARM64-only by design. CI publishes the generated debug APK as a workflow artifact after a successful build.
 
 ## Important limitations
 
-This is **not a Peanuts Native source mirror, emulator fork, graphics driver, or renderer integration**. It does not create Vulkan capabilities, install drivers, or claim games are compatible. Classification is heuristic and is only a starting point for device-specific engineering.
+This is **not yet a Peanuts Native port, emulator fork, graphics driver, or renderer integration**. The Vulkan probe only enumerates the system Vulkan loader and physical devices. It does not create a logical device, render frames, run game workloads, replace/enable drivers, or prove game compatibility.
 
-## Run tests
+The app has not yet been validated on physical MediaTek hardware. Successful APK compilation is not the same as runtime validation on a Helio or Dimensity device.
 
-From `mtk-compat` with JDK 17 and Gradle installed:
-
-```sh
-gradle test
-```
-
-See [upstream assessment](docs/UPSTREAM_ASSESSMENT.md) and [compatibility module](mtk-compat/README.md).
+See [upstream assessment](docs/UPSTREAM_ASSESSMENT.md), [integration roadmap](docs/INTEGRATION_ROADMAP.md), and [Vulkan probe notes](docs/VULKAN_PROBE.md).

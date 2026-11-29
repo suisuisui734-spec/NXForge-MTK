@@ -1,14 +1,22 @@
-name: MTK Compatibility Module CI
+name: NXForge-MTK Android and Java CI
 
 on:
   push:
     branches: [main]
     paths:
+      - "app/**"
       - "mtk-compat/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
       - ".github/workflows/mtk-compat-ci.yml"
   pull_request:
     paths:
+      - "app/**"
       - "mtk-compat/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
       - ".github/workflows/mtk-compat-ci.yml"
   workflow_dispatch:
 
@@ -16,7 +24,7 @@ permissions:
   contents: read
 
 jobs:
-  java-tests:
+  android-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -26,8 +34,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Run unit tests
-        working-directory: mtk-compat
-        run: gradle test --no-daemon
+        with:
+          gradle-version: "8.9"
+      - name: Install Android build components
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Run unit tests and build ARM64 debug APK
+        run: gradle test assembleDebug --no-daemon
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxforge-mtk-debug-arm64
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
