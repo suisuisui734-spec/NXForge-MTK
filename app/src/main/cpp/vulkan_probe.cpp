@@ -1,12 +1,26 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace {
+
+// Android NDK 27's Vulkan headers predate VK_EXT_map_memory_placed.
+// This local layout is used only for vkGetPhysicalDeviceFeatures2 queries.
+struct NxPhysicalDeviceMapMemoryPlacedFeaturesEXT {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 memoryMapPlaced;
+    VkBool32 memoryMapRangePlaced;
+    VkBool32 memoryUnmapReserve;
+};
+
+constexpr VkStructureType kMapMemoryPlacedFeaturesSType =
+        static_cast<VkStructureType>(1000272000);
 
 std::string jsonEscape(const char* input) {
     std::string output;
@@ -69,13 +83,21 @@ std::string resultJson(const char* stage, VkResult result) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_nxforge_app_NativeVulkanProbe_runProbe(JNIEnv* env, jclass) {
+    uint32_t loaderApiVersion = VK_API_VERSION_1_0;
+    auto enumerateInstanceVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+            vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    if (enumerateInstanceVersion != nullptr &&
+            enumerateInstanceVersion(&loaderApiVersion) != VK_SUCCESS) {
+        loaderApiVersion = VK_API_VERSION_1_0;
+    }
+
     VkApplicationInfo applicationInfo{};
     applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     applicationInfo.pApplicationName = "NXForge MTK Diagnostics";
     applicationInfo.applicationVersion = 1;
     applicationInfo.pEngineName = "NXForge";
     applicationInfo.engineVersion = 1;
-    applicationInfo.apiVersion = VK_API_VERSION_1_0;
+    applicationInfo.apiVersion = std::min(loaderApiVersion, VK_API_VERSION_1_3);
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -106,6 +128,13 @@ Java_dev_nxforge_app_NativeVulkanProbe_runProbe(JNIEnv* env, jclass) {
         }
     }
 
+    auto getFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
+    if (getFeatures2 == nullptr) {
+        getFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));
+    }
+
     std::ostringstream out;
     out << "{\"available\":" << (deviceCount > 0 ? "true" : "false")
         << ",\"instanceCreated\":true"
@@ -126,10 +155,14 @@ Java_dev_nxforge_app_NativeVulkanProbe_runProbe(JNIEnv* env, jclass) {
 
         bool graphicsQueue = false;
         bool computeQueue = false;
+        bool combinedGraphicsComputeQueue = false;
         for (const auto& queue : queues) {
             if (queue.queueCount == 0) continue;
             graphicsQueue = graphicsQueue || ((queue.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0);
             computeQueue = computeQueue || ((queue.queueFlags & VK_QUEUE_COMPUTE_BIT) != 0);
+            combinedGraphicsComputeQueue = combinedGraphicsComputeQueue ||
+                    ((queue.queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) ==
+                     (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT));
         }
 
         uint32_t extensionCount = 0;
@@ -141,6 +174,50 @@ Java_dev_nxforge_app_NativeVulkanProbe_runProbe(JNIEnv* env, jclass) {
             extensionResult = vkEnumerateDeviceExtensionProperties(
                     physicalDevices[index], nullptr, &extensionCount, extensions.data());
             if (extensionResult != VK_SUCCESS) extensions.clear();
+        }
+
+        const bool hasMapMemoryPlaced = hasExtension(extensions, "VK_EXT_map_memory_placed");
+        const bool hasMapMemory2 = hasExtension(extensions, "VK_KHR_map_memory2");
+
+        bool featuresQueried = false;
+        bool timelineSemaphore = false;
+        bool dynamicRendering = false;
+        bool descriptorBindingSampledImageUpdateAfterBind = false;
+        bool descriptorBindingPartiallyBound = false;
+        bool runtimeDescriptorArray = false;
+        bool textureCompressionBC = false;
+        bool memoryMapPlacedQueried = false;
+        bool memoryMapPlaced = false;
+
+        if (properties.apiVersion >= VK_API_VERSION_1_3 && getFeatures2 != nullptr) {
+            VkPhysicalDeviceVulkan13Features features13{};
+            features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+            VkPhysicalDeviceVulkan12Features features12{};
+            features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            features12.pNext = &features13;
+
+            NxPhysicalDeviceMapMemoryPlacedFeaturesEXT placedFeatures{};
+            placedFeatures.sType = kMapMemoryPlacedFeaturesSType;
+            if (hasMapMemoryPlaced) {
+                features13.pNext = &placedFeatures;
+                memoryMapPlacedQueried = true;
+            }
+
+            VkPhysicalDeviceFeatures2 features2{};
+            features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            features2.pNext = &features12;
+            getFeatures2(physicalDevices[index], &features2);
+
+            featuresQueried = true;
+            timelineSemaphore = features12.timelineSemaphore == VK_TRUE;
+            descriptorBindingSampledImageUpdateAfterBind =
+                    features12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE;
+            descriptorBindingPartiallyBound =
+                    features12.descriptorBindingPartiallyBound == VK_TRUE;
+            runtimeDescriptorArray = features12.runtimeDescriptorArray == VK_TRUE;
+            dynamicRendering = features13.dynamicRendering == VK_TRUE;
+            textureCompressionBC = features2.features.textureCompressionBC == VK_TRUE;
+            memoryMapPlaced = placedFeatures.memoryMapPlaced == VK_TRUE;
         }
 
         VkPhysicalDeviceMemoryProperties memory{};
@@ -162,14 +239,38 @@ Java_dev_nxforge_app_NativeVulkanProbe_runProbe(JNIEnv* env, jclass) {
             << "\"queueFamilyCount\":" << queueCount << ","
             << "\"graphicsQueue\":" << (graphicsQueue ? "true" : "false") << ","
             << "\"computeQueue\":" << (computeQueue ? "true" : "false") << ","
+            << "\"combinedGraphicsComputeQueue\":" << (combinedGraphicsComputeQueue ? "true" : "false") << ","
             << "\"deviceExtensionCount\":" << extensions.size() << ","
-            << "\"hasSwapchainExtension\":"
-            << (hasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME) ? "true" : "false") << ","
+            << "\"extensions\":[";
+        for (size_t extensionIndex = 0; extensionIndex < extensions.size(); ++extensionIndex) {
+            if (extensionIndex > 0) out << ",";
+            out << "\"" << jsonEscape(extensions[extensionIndex].extensionName) << "\"";
+        }
+        out << "],"
+            << "\"requiredExtensions\":{"
+            << "\"swapchain\":" << (hasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME) ? "true" : "false") << ","
+            << "\"mapMemory2\":" << (hasMapMemory2 ? "true" : "false") << ","
+            << "\"mapMemoryPlaced\":" << (hasMapMemoryPlaced ? "true" : "false")
+            << "},"
+            << "\"featuresQueried\":" << (featuresQueried ? "true" : "false") << ","
+            << "\"features\":{"
+            << "\"timelineSemaphore\":" << (timelineSemaphore ? "true" : "false") << ","
+            << "\"dynamicRendering\":" << (dynamicRendering ? "true" : "false") << ","
+            << "\"descriptorBindingSampledImageUpdateAfterBind\":" << (descriptorBindingSampledImageUpdateAfterBind ? "true" : "false") << ","
+            << "\"descriptorBindingPartiallyBound\":" << (descriptorBindingPartiallyBound ? "true" : "false") << ","
+            << "\"runtimeDescriptorArray\":" << (runtimeDescriptorArray ? "true" : "false") << ","
+            << "\"textureCompressionBC\":" << (textureCompressionBC ? "true" : "false")
+            << "},"
+            << "\"memoryMapPlacedQueried\":" << (memoryMapPlacedQueried ? "true" : "false") << ","
+            << "\"memoryMapPlaced\":";
+        if (memoryMapPlacedQueried) out << (memoryMapPlaced ? "true" : "false");
+        else out << "null";
+        out << ","
             << "\"deviceLocalHeapBytes\":" << localMemoryBytes
             << "}";
     }
 
-    out << "],\"note\":\"Enumeration only; no logical device or rendering workload was created.\"}";
+    out << "],\"note\":\"Capability enumeration only; no logical device or game rendering workload was created.\"}";
     vkDestroyInstance(instance, nullptr);
 
     const std::string json = out.str();
