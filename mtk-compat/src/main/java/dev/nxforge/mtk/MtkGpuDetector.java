@@ -11,7 +11,8 @@ public final class MtkGpuDetector {
         String all = normalize(manufacturer) + " " + normalize(hardware) + " " +
                 normalize(gpuVendor) + " " + normalize(gpuRenderer);
         boolean mediatek = containsAny(all, "mediatek", "mtk", "dimensity", "helio");
-        boolean mali = containsAny(all, "mali", "arm");
+        // Do not treat generic ARM vendor/CPU strings as proof of a Mali GPU.
+        boolean mali = containsAny(all, "mali");
         boolean adreno = containsAny(all, "adreno", "qualcomm");
 
         if (mediatek && mali) return GpuProfile.MEDIATEK_MALI;
