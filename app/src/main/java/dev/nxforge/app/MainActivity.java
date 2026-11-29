@@ -12,10 +12,13 @@ import android.widget.TextView;
 
 import dev.nxforge.mtk.GpuProfile;
 import dev.nxforge.mtk.MtkGpuDetector;
+import dev.nxforge.mtk.MtkVulkanReadiness;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -37,7 +40,7 @@ public final class MainActivity extends Activity {
         content.addView(title, matchWrap());
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Device information and live Vulkan physical-device enumeration");
+        subtitle.setText("MediaTek identification and Switch Vulkan backend readiness check");
         subtitle.setTextSize(14);
         subtitle.setPadding(0, dp(8), 0, dp(18));
         content.addView(subtitle, matchWrap());
@@ -55,7 +58,7 @@ public final class MainActivity extends Activity {
         content.addView(probeButton, buttonParams);
 
         TextView heading = new TextView(this);
-        heading.setText("Probe result");
+        heading.setText("Vulkan and compatibility report");
         heading.setTextSize(18);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setPadding(0, dp(22), 0, dp(8));
@@ -67,11 +70,11 @@ public final class MainActivity extends Activity {
         resultView.setTextIsSelectable(true);
         resultView.setPadding(dp(12), dp(12), dp(12), dp(12));
         resultView.setBackgroundColor(0xFFF1F3F5);
-        resultView.setText("Tap “Probe Vulkan” to query the Vulkan loader and physical devices.");
+        resultView.setText("Tap “Probe Vulkan” to query the Vulkan loader, GPU features and Peanuts Native backend requirements.");
         content.addView(resultView, matchWrap());
 
         TextView disclaimer = new TextView(this);
-        disclaimer.setText("This diagnostic only enumerates Vulkan devices and reported properties. It does not activate a driver, benchmark rendering, create a game renderer, or guarantee game compatibility.");
+        disclaimer.setText("A readiness result checks reported hardware capabilities only. It does not install or replace a GPU driver, render a Switch game, or guarantee per-game compatibility.");
         disclaimer.setTextSize(12);
         disclaimer.setPadding(0, dp(18), 0, 0);
         content.addView(disclaimer, matchWrap());
@@ -94,7 +97,15 @@ public final class MainActivity extends Activity {
             GpuProfile profile = MtkGpuDetector.classify(
                     Build.MANUFACTURER, Build.HARDWARE, gpuName, gpuName);
             deviceView.setText(deviceSummary(profile.name() + (gpuName.isEmpty() ? "" : "\nDetected GPU: " + gpuName)));
-            resultView.setText(report.toString(2));
+
+            StringBuilder output = new StringBuilder(report.toString(2));
+            if (devices != null && devices.length() > 0) {
+                JSONObject device = devices.getJSONObject(0);
+                output.append("\n\n").append(readinessText(device));
+            } else {
+                output.append("\n\nNo Vulkan physical device was reported by the system loader.");
+            }
+            resultView.setText(output.toString());
         } catch (LinkageError error) {
             resultView.setText("Native Vulkan probe could not be loaded: " + error.getClass().getSimpleName()
                     + ": " + String.valueOf(error.getMessage()));
@@ -102,6 +113,35 @@ public final class MainActivity extends Activity {
             resultView.setText("Vulkan probe failed: " + error.getClass().getSimpleName()
                     + ": " + String.valueOf(error.getMessage()));
         }
+    }
+
+    private String readinessText(JSONObject device) {
+        JSONArray extensionArray = device.optJSONArray("extensions");
+        List<String> extensions = new ArrayList<>();
+        if (extensionArray != null) {
+            for (int i = 0; i < extensionArray.length(); i++) {
+                String value = extensionArray.optString(i, "");
+                if (!value.isEmpty()) extensions.add(value);
+            }
+        }
+        JSONObject features = device.optJSONObject("features");
+        if (features == null) features = new JSONObject();
+        Boolean mapMemoryPlaced = device.isNull("memoryMapPlaced")
+                ? null : device.optBoolean("memoryMapPlaced");
+        MtkVulkanReadiness.Snapshot snapshot = new MtkVulkanReadiness.Snapshot(
+                device.optString("apiVersion", ""),
+                extensions,
+                true,
+                device.optBoolean("combinedGraphicsComputeQueue"),
+                device.optBoolean("featuresQueried"),
+                features.optBoolean("timelineSemaphore"),
+                features.optBoolean("dynamicRendering"),
+                features.optBoolean("descriptorBindingSampledImageUpdateAfterBind"),
+                features.optBoolean("descriptorBindingPartiallyBound"),
+                features.optBoolean("runtimeDescriptorArray"),
+                mapMemoryPlaced,
+                features.optBoolean("textureCompressionBC"));
+        return MtkVulkanReadiness.evaluate(snapshot).toDisplayText();
     }
 
     private String deviceSummary(String gpuProfile) {

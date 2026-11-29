@@ -1,16 +1,21 @@
 package dev.nxforge.mtk;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
-/** String-based GPU/vendor classifier. Inputs should come from device diagnostics. */
+/** String-based GPU/vendor classifier. Classification is not proof of driver compatibility. */
 public final class MtkGpuDetector {
+    private static final Pattern MTK_SOC_ID = Pattern.compile("(^|[^a-z0-9])mt[0-9]{4,5}([^a-z0-9]|$)");
+
     private MtkGpuDetector() {}
 
     public static GpuProfile classify(String manufacturer, String hardware,
                                      String gpuVendor, String gpuRenderer) {
-        String all = normalize(manufacturer) + " " + normalize(hardware) + " " +
+        String normalizedHardware = normalize(hardware);
+        String all = normalize(manufacturer) + " " + normalizedHardware + " " +
                 normalize(gpuVendor) + " " + normalize(gpuRenderer);
-        boolean mediatek = containsAny(all, "mediatek", "mtk", "dimensity", "helio");
+        boolean mediatek = containsAny(all, "mediatek", "mtk", "dimensity", "helio")
+                || MTK_SOC_ID.matcher(normalizedHardware).find();
         // Do not treat generic ARM vendor/CPU strings as proof of a Mali GPU.
         boolean mali = containsAny(all, "mali");
         boolean adreno = containsAny(all, "adreno", "qualcomm");

@@ -1,0 +1,3 @@
+[submodule "upstream/peanuts-native"]
+	path = upstream/peanuts-native
+	url = https://github.com/igawa6/peanuts-native.git
